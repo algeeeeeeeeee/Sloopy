@@ -68,19 +68,44 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      # An unsigned build does not embed Sloopy.entitlements into the binary.
-      # TrollStore keeps the entitlements that already exist in the binary, so
-      # embed them here with ldid (pseudo-signature, not an Apple signature).
-      - name: Embed entitlements for TrollStore
+      # Stage the Family Controls entitlement on both executables. This IPA is
+      # still unsigned; the chosen sideload signer must sign the app and extension
+      # with matching provisioning profiles that carry the approved capability.
+      - name: Stage Family Controls entitlements for sideload signing
         run: |
           set -euo pipefail
           APP_PATH="$RUNNER_TEMP/SloopyDevice/Build/Products/Release-iphoneos/Sloopy.app"
+          EXTENSION_PATH="$APP_PATH/PlugIns/SloopyDeviceActivityMonitor.appex"
           test -f "$APP_PATH/Sloopy"
+          test -f "$EXTENSION_PATH/SloopyDeviceActivityMonitor"
           brew install ldid
+
           ldid -SNative/Sloopy.entitlements "$APP_PATH/Sloopy"
-          echo "Entitlements now embedded in the binary:"
-          ldid -e "$APP_PATH/Sloopy" | tee "$RUNNER_TEMP/embedded-entitlements.xml"
-          grep -q "com.apple.developer.family-controls" "$RUNNER_TEMP/embedded-entitlements.xml"
+          ldid -SNative/SloopyDeviceActivityMonitor.entitlements "$EXTENSION_PATH/SloopyDeviceActivityMonitor"
+
+          ldid -e "$APP_PATH/Sloopy" | tee "$RUNNER_TEMP/app-entitlements.xml"
+          ldid -e "$EXTENSION_PATH/SloopyDeviceActivityMonitor" | tee "$RUNNER_TEMP/extension-entitlements.xml"
+          grep -q "com.apple.developer.family-controls" "$RUNNER_TEMP/app-entitlements.xml"
+          grep -q "com.apple.developer.family-controls" "$RUNNER_TEMP/extension-entitlements.xml"
+
+          python3 - "$EXTENSION_PATH/Info.plist" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as plist_file:
+              info = plistlib.load(plist_file)
+
+          extension = info.get("NSExtension", {})
+          expected_point = "com.apple.deviceactivity.monitor-extension"
+          expected_class = "SloopyDeviceActivityMonitor.SloopyDeviceActivityMonitorExtension"
+
+          if extension.get("NSExtensionPointIdentifier") != expected_point:
+              raise SystemExit("Device Activity monitor extension point is incorrect.")
+          if extension.get("NSExtensionPrincipalClass") != expected_class:
+              raise SystemExit("Device Activity monitor principal class is incorrect.")
+
+          print("Verified Device Activity monitor extension metadata.")
+          PY
 
       - name: Verify fixed app icon and blank Home Screen label
         run: |
