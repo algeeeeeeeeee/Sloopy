@@ -3,6 +3,7 @@ import PhotosUI
 import UIKit
 
 struct SloopyHomeScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("sloopy-profile-name")
     private var profileName = "My profile"
 
@@ -88,11 +89,56 @@ struct SloopyHomeScreen: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .task {
-            guard !activeFocusMode.isEmpty else { return }
-            try? SloopyFocusService.shared.applySelection(
-                SloopyFocusService.shared.loadSelection()
-            )
+        .onAppear {
+            reconcileFocusSession()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                reconcileFocusSession()
+            }
+        }
+    }
+
+    private func reconcileFocusSession() {
+        let service = SloopyFocusService.shared
+
+        switch activeFocusMode {
+        case SloopyFocusMode.getReady.rawValue:
+            guard routineStartedAt > 0 else {
+                service.clearShields()
+                activeFocusMode = ""
+                return
+            }
+
+            let elapsed = max(0, Date().timeIntervalSince1970 - routineStartedAt)
+            if elapsed >= SloopyFocusService.getReadyDuration {
+                lastRoutineMinutes = min(20, max(1, Int(ceil(elapsed / 60))))
+                routineStartedAt = 0
+                activeFocusMode = ""
+                service.clearShields()
+                return
+            }
+
+            do {
+                try service.applyGetReadyAllowlist(
+                    service.loadSelection(for: .getReady)
+                )
+            } catch {
+                service.clearShields()
+                routineStartedAt = 0
+                activeFocusMode = ""
+            }
+
+        case SloopyFocusMode.work.rawValue:
+            do {
+                try service.applySelection(service.loadSelection(for: .work))
+            } catch {
+                service.clearShields()
+                activeFocusMode = ""
+            }
+
+        default:
+            break
         }
     }
 
@@ -259,7 +305,7 @@ struct SloopyHomeScreen: View {
                     Text("Get Ready")
                         .font(.headline)
                     Text(activeFocusMode == SloopyFocusMode.getReady.rawValue
-                         ? "Your selected distractions are paused."
+                         ? "Other apps are paused. Your allowed apps stay available."
                          : "A calmer start, without the scroll.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -288,7 +334,10 @@ struct SloopyHomeScreen: View {
             if routineStartedAt > 0 {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let elapsed = max(0, Int(context.date.timeIntervalSince1970 - routineStartedAt))
-                    Text("In progress · \(elapsed / 60) min \(elapsed % 60) sec")
+                    let remaining = max(0, Int(SloopyFocusService.getReadyDuration) - elapsed)
+                    Text(remaining > 0
+                         ? "Apps paused · \(remaining / 60) min \(remaining % 60) sec left"
+                         : "20-minute session complete")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
