@@ -99,6 +99,9 @@ jobs:
           expected_point = "com.apple.deviceactivity.monitor-extension"
           expected_class = "SloopyDeviceActivityMonitor.SloopyDeviceActivityMonitorExtension"
 
+          print("Built Device Activity extension metadata:", repr(extension))
+          print("Built extension bundle identifier:", repr(info.get("CFBundleIdentifier")))
+
           if extension.get("NSExtensionPointIdentifier") != expected_point:
               raise SystemExit("Device Activity monitor extension point is incorrect.")
           if extension.get("NSExtensionPrincipalClass") != expected_class:
