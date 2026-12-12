@@ -37,14 +37,18 @@ targets:
     platform: iOS
     sources:
       - path: DeviceActivityMonitor/SloopyDeviceActivityMonitorExtension.swift
+    info:
+      path: DeviceActivityMonitor/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SloopyDeviceActivityMonitorExtension"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sloopy.daily.DeviceActivityMonitor
         PRODUCT_NAME: SloopyDeviceActivityMonitor
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        INFOPLIST_FILE: DeviceActivityMonitor/Info.plist
-        GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: SloopyDeviceActivityMonitor.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
