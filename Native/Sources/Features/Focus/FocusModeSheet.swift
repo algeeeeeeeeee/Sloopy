@@ -422,7 +422,7 @@ struct FocusModeSheet: View {
             } catch {
                 errorMessage = "Sloopy needs Family Controls permission. Check that the app and Device Activity extension have the Family Controls capability enabled."
                 let nsError = error as NSError
-                errorMessage += "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
+                errorMessage = (errorMessage ?? "Authorization error") + "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
             }
         }
     }
@@ -458,7 +458,7 @@ struct FocusModeSheet: View {
         } catch {
             errorMessage = "Sloopy couldn’t activate this focus session. Check Family Controls permission for both the app and its Device Activity extension."
             let nsError = error as NSError
-            errorMessage += "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
+            errorMessage = (errorMessage ?? "Focus session error") + "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
         }
     }
 
