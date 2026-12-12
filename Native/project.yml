@@ -13,6 +13,9 @@ targets:
       - path: Sources
       - path: Resources/Assets.xcassets
         buildPhase: resources
+    dependencies:
+      - target: SloopyDeviceActivityMonitor
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sloopy.daily
@@ -28,3 +31,26 @@ targets:
         INFOPLIST_KEY_CFBundleVersion: "1"
         CODE_SIGN_ENTITLEMENTS: Sloopy.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  SloopyDeviceActivityMonitor:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: DeviceActivityMonitor/SloopyDeviceActivityMonitorExtension.swift
+    info:
+      path: DeviceActivityMonitor/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SloopyDeviceActivityMonitorExtension"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sloopy.daily.DeviceActivityMonitor
+        PRODUCT_NAME: SloopyDeviceActivityMonitor
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: SloopyDeviceActivityMonitor.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"

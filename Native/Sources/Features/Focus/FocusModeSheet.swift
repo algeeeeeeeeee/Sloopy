@@ -16,7 +16,7 @@ enum SloopyFocusMode: String, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .getReady: "Give yourself a quieter start."
+        case .getReady: "Keep only the apps you need for the next 20 minutes."
         case .work: "Keep distractions paused until your task is done."
         }
     }
@@ -73,6 +73,20 @@ struct FocusModeSheet: View {
             + selection.categoryTokens.count
     }
 
+    private var allowedAppCount: Int {
+        selection.applicationTokens.count
+    }
+
+    private var getReadySelectionIsValid: Bool {
+        allowedAppCount <= SloopyFocusService.maximumAllowedApps
+    }
+
+    private var getReadySessionExpired: Bool {
+        guard routineStartedAt > 0 else { return true }
+        return Date().timeIntervalSince1970 - routineStartedAt
+            >= SloopyFocusService.getReadyDuration
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -105,7 +119,9 @@ struct FocusModeSheet: View {
                         startButton
                     }
 
-                    Text("Sloopy pauses only the apps and websites you select. Your phone remains usable for everything else.")
+                    Text(mode == .getReady
+                         ? "During Get Ready, Sloopy and the apps you allow remain available. Other apps are shielded for 20 minutes."
+                         : "Sloopy pauses only the apps and websites you select. Your phone remains usable for everything else.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -123,7 +139,7 @@ struct FocusModeSheet: View {
             .sheet(isPresented: $isPickerPresented) {
                 NavigationStack {
                     FamilyActivityPicker(selection: $selection)
-                        .navigationTitle("Choose distractions")
+                        .navigationTitle(mode == .getReady ? "Keep available" : "Choose distractions")
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("Done") { isPickerPresented = false }
@@ -132,15 +148,53 @@ struct FocusModeSheet: View {
                 }
             }
             .onAppear {
-                selection = focusService.loadSelection()
-                if isModeActive {
-                    try? focusService.applySelection(selection)
+                selection = focusService.loadSelection(for: mode)
+                guard isModeActive else { return }
+
+                if mode == .getReady && getReadySessionExpired {
+                    finishExpiredGetReadySession()
+                } else {
+                    do {
+                        if mode == .getReady {
+                            try focusService.applyGetReadyAllowlist(selection)
+                        } else {
+                            try focusService.applySelection(selection)
+                        }
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
                 }
             }
             .onChange(of: selection) { _, newSelection in
-                focusService.saveSelection(newSelection)
-                if isModeActive {
-                    try? focusService.applySelection(newSelection)
+                var normalizedSelection = newSelection
+
+                if mode == .getReady {
+                    let selectedUnsupportedItems =
+                        !normalizedSelection.webDomainTokens.isEmpty
+                        || !normalizedSelection.categoryTokens.isEmpty
+
+                    normalizedSelection.webDomainTokens = []
+                    normalizedSelection.categoryTokens = []
+
+                    if selectedUnsupportedItems {
+                        errorMessage = "Get Ready uses individual apps for its allowlist. Website and category selections were removed."
+                        selection = normalizedSelection
+                        return
+                    }
+                }
+
+                focusService.saveSelection(normalizedSelection, for: mode)
+
+                guard isModeActive else { return }
+
+                do {
+                    if mode == .getReady {
+                        try focusService.applyGetReadyAllowlist(normalizedSelection)
+                    } else {
+                        try focusService.applySelection(normalizedSelection)
+                    }
+                } catch {
+                    errorMessage = error.localizedDescription
                 }
             }
         }
@@ -205,19 +259,27 @@ struct FocusModeSheet: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("DISTRACTION LIST")
+                    Text(mode == .getReady ? "APPS TO KEEP AVAILABLE" : "DISTRACTION LIST")
                         .font(.system(size: 9, weight: .bold))
                         .tracking(1)
                         .foregroundStyle(.secondary)
-                    Text(selectionCount == 0
-                         ? "No apps or websites selected"
-                         : "\(selectionCount) selections saved")
-                        .font(.subheadline.weight(.semibold))
+
+                    if mode == .getReady {
+                        Text(allowedAppCount == 0
+                             ? "Only Sloopy stays available"
+                             : "\(allowedAppCount) apps will stay available")
+                            .font(.subheadline.weight(.semibold))
+                    } else {
+                        Text(selectionCount == 0
+                             ? "No apps or websites selected"
+                             : "\(selectionCount) selections saved")
+                            .font(.subheadline.weight(.semibold))
+                    }
                 }
 
                 Spacer()
 
-                Image(systemName: "hand.raised.slash.fill")
+                Image(systemName: mode == .getReady ? "checkmark.shield.fill" : "hand.raised.slash.fill")
                     .font(.title3)
                     .foregroundStyle(Color.accentColor)
             }
@@ -225,18 +287,29 @@ struct FocusModeSheet: View {
             Button {
                 requestAccessAndChoose()
             } label: {
-                Label("Choose apps & websites", systemImage: "square.grid.2x2")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(12)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                Label(
+                    mode == .getReady ? "Choose allowed apps" : "Choose apps & websites",
+                    systemImage: "square.grid.2x2"
+                )
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(12)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .disabled(isWorking)
+            .disabled(isWorking || isModeActive)
 
-            Text("Use the Apple picker to select the social apps, categories, or sites you want Sloopy to pause.")
+            Text(mode == .getReady
+                 ? "Select individual apps that must remain usable. Every other app is paused. Sloopy is always exempt. You can keep up to 50 apps available."
+                 : "Use the Apple picker to select the social apps, categories, or sites you want Sloopy to pause.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            if mode == .getReady && !getReadySelectionIsValid {
+                Text("Too many apps selected. Remove some apps to continue.")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
         }
         .padding(15)
         .background(.background, in: RoundedRectangle(cornerRadius: 20))
@@ -263,11 +336,13 @@ struct FocusModeSheet: View {
         .buttonStyle(.plain)
         .disabled(
             isWorking
-            || selectionCount == 0
+            || (mode == .work && selectionCount == 0)
+            || (mode == .getReady && !getReadySelectionIsValid)
             || (mode == .work && workGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         )
         .opacity(
-            (selectionCount == 0
+            ((mode == .work && selectionCount == 0)
+             || (mode == .getReady && !getReadySelectionIsValid)
              || (mode == .work && workGoal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 ? 0.55 : 1
         )
@@ -302,14 +377,20 @@ struct FocusModeSheet: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Get Ready focus is active.", systemImage: "checkmark.shield.fill")
+                Label("Get Ready is active. Other apps are paused.", systemImage: "checkmark.shield.fill")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.green)
 
                 if routineStartedAt > 0 {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let elapsed = max(0, Int(context.date.timeIntervalSince1970 - routineStartedAt))
-                        Text("Elapsed · \(elapsed / 60) min \(elapsed % 60) sec")
+                        let remaining = max(
+                            0,
+                            Int(SloopyFocusService.getReadyDuration) - elapsed
+                        )
+                        Text(remaining > 0
+                             ? "Remaining · \(remaining / 60) min \(remaining % 60) sec"
+                             : "20-minute session complete")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -339,16 +420,16 @@ struct FocusModeSheet: View {
                 try await focusService.requestAuthorization()
                 isPickerPresented = true
             } catch {
-                errorMessage = "Family Controls permission is needed. This app’s Family Controls capability must be approved by Apple; a child account may also need a parent or guardian to approve the system request."
+                errorMessage = "Sloopy needs Family Controls permission. Check that the app and Device Activity extension have the Family Controls capability enabled."
                 let nsError = error as NSError
-                errorMessage = (errorMessage ?? "") + "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
+                errorMessage = (errorMessage ?? "Authorization error") + "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
             }
         }
     }
 
     @MainActor
     private func startSession() async {
-        guard selectionCount > 0 else { return }
+        guard mode == .getReady || selectionCount > 0 else { return }
         guard !anotherModeIsActive else { return }
 
         isWorking = true
@@ -357,32 +438,47 @@ struct FocusModeSheet: View {
 
         do {
             try await focusService.requestAuthorization()
-            try focusService.applySelection(selection)
 
-            activeMode = mode.rawValue
             if mode == .getReady {
-                routineStartedAt = Date().timeIntervalSince1970
+                let startDate = Date()
+                try focusService.startGetReadySession(
+                    allowing: selection,
+                    startedAt: startDate
+                )
+                routineStartedAt = startDate.timeIntervalSince1970
+                lastRoutineMinutes = 0
             } else {
+                try focusService.applySelection(selection)
                 workStartedAt = Date().timeIntervalSince1970
                 workGoalComplete = false
             }
 
+            activeMode = mode.rawValue
             dismiss()
         } catch {
-            errorMessage = "Sloopy couldn’t activate app limits. Check that Family Controls is enabled for this app and approved for your Apple developer team."
+            errorMessage = "Sloopy couldn’t activate this focus session. Check Family Controls permission for both the app and its Device Activity extension."
             let nsError = error as NSError
-            errorMessage = (errorMessage ?? "") + "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
+            errorMessage = (errorMessage ?? "Focus session error") + "\n\nDetail: \(nsError.domain) · code \(nsError.code) · \(error.localizedDescription)"
         }
+    }
+
+    private func finishExpiredGetReadySession() {
+        let elapsed = max(0, Date().timeIntervalSince1970 - routineStartedAt)
+        lastRoutineMinutes = min(
+            20,
+            max(1, Int(ceil(elapsed / 60)))
+        )
+        routineStartedAt = 0
+        activeMode = ""
+        focusService.clearShields()
     }
 
     private func finishSession() {
         focusService.clearShields()
 
         if mode == .getReady, routineStartedAt > 0 {
-            lastRoutineMinutes = max(
-                1,
-                Int((Date().timeIntervalSince1970 - routineStartedAt) / 60)
-            )
+            let elapsed = max(0, Date().timeIntervalSince1970 - routineStartedAt)
+            lastRoutineMinutes = max(1, Int(ceil(elapsed / 60)))
             routineStartedAt = 0
         } else if mode == .work {
             workStartedAt = 0
